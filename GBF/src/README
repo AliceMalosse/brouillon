@@ -1,0 +1,143 @@
+# Projet GBF – Générateur de fonctions sur M5Stack Core2
+
+Générateur de signaux **sinus / carré / triangle / dent de scie**, de 1 Hz à 1,5 kHz,
+avec amplitude et offset réglables. Sortie sur **GPIO26** (DAC2 de l'ESP32).
+Réglages par les 3 boutons du M5Stack et par le port série.
+
+## Compilation
+
+PlatformIO : `pio run -t upload`, puis `pio device monitor` (115200 bauds).
+Bibliothèque : `m5stack/M5Core2`.
+Tout le code est dans `src/main.cpp` (voir « Structure du projet »).
+
+## Structure du projet
+
+```
+gbf/
+├── platformio.ini
+├── readme.md
+├── images/            captures de l'interface oscilloscope
+└── src/
+    └── main.cpp       tout le code, en 4 sections
+```
+
+`main.cpp` est un fichier unique, organisé en sections documentées (Doxygen) :
+
+| Section | Contenu |
+|---|---|
+| 1. Constantes et types | Paramètres du générateur, énumérations, structure `Signal` |
+| 2. Générateur | Table de sinus, ISR d'échantillonnage à 200 kHz, sortie DAC (GPIO26) |
+| 3. Interface graphique | Palette, composants (barre de formes, sliders, aperçu, boutons), tâche d'affichage |
+| 4. Application | État partagé, tâches FreeRTOS (boutons, série, contrôle), `setup()` |
+
+Les tâches se partagent l'état par des fonctions thread-safe (section critique) et une file FreeRTOS
+pour les commandes.
+
+## Qualité du signal (lissage)
+
+Le DAC de l'ESP32 n'a que 8 bits (pas de 12,9 mV). Pour obtenir un signal plus lisse,
+la génération a été retravaillée :
+
+| Technique | Effet |
+|---|---|
+| Échantillonnage à **200 kHz** (au lieu de 50 kHz) | 133 points par période à 1,5 kHz : marches 4× plus fines dans le temps |
+| Calcul en **16 bits**, conversion 8 bits en dernier | Pas d'accumulation d'erreurs d'arrondi (amplitude, offset) |
+| Sinus : table de **1024 points + interpolation linéaire** | Plus de marches dues à la phase tronquée sur 8 bits |
+| Triangle / dent de scie : rampes calculées sur **16 bits de phase** | Rampes régulières |
+| **Mise en forme du bruit** (report de l'erreur de quantification sur l'échantillon suivant) | Le bruit est repoussé vers les hautes fréquences : un filtre RC le supprime (résolution effective > 8 bits) |
+| Écriture directe dans le **registre du DAC2** dans l'ISR, compilation en `-O2` | ISR assez rapide pour 200 kHz |
+| Double tampon des paramètres | Aucun glitch lors d'un changement de réglage |
+
+**Filtre RC conseillé sur la sortie GPIO26** : une résistance de 1 kΩ en série, puis un condensateur
+de 10 nF vers la masse (coupure ≈ 16 kHz). C'est lui qui élimine les marches résiduelles ;
+sans filtre, on voit à l'oscilloscope le bruit de quantification de ±1 pas (≈ 13 mV).
+
+Simulation numérique (sinus 1 kHz, 2 Vpp, après un filtre RC à 5 kHz) : erreur RMS par rapport au
+signal idéal ≈ 1,1 mV avec arrondi simple et ≈ 0,6 mV avec mise en forme du bruit, contre
+12,9 mV de pas du DAC. Le gain réel dépend du filtre : à vérifier à l'oscilloscope (test 10).
+
+Réglages dans `config.h` : `SAMPLE_RATE_HZ` (descendre à 100 kHz si le processeur sature)
+et `NOISE_SHAPING` (`false` pour comparer).
+
+## Maquette IHM
+
+Direction artistique : « dark UI » épurée, fond quasi noir, **un seul accent orange**,
+cartes arrondies aux bordures discrètes, sliders et pilules. Fait avec l'IA afin de gagner du temps.
+
+| Élément | Rôle |
+|---|---|
+| Barre de pilules (haut) | Choix de la forme d'onde ; la pilule orange indique la forme active |
+| 3 cartes-sliders | Fréquence (échelle logarithmique), amplitude (Vpp), offset (V) |
+| Carte d'aperçu | Courbe du signal sur 2 périodes, remplissage en dégradé |
+| 3 pilules (bas) | Alignées sur les boutons : **PARAM** (A), **-** (B), **+** (C) |
+
+Le paramètre sélectionné est signalé par une bordure orange et un curseur clair.
+
+### Écrans
+
+Les captures ci-dessous sont des rendus fidèles de l'interface (mêmes dimensions 320×240,
+mêmes coordonnées et mêmes couleurs que `main.cpp`), générés hors carte.
+
+| Forme d'onde sélectionnée | Fréquence sélectionnée |
+|---|---|
+| ![Sinus 100 Hz](images/ecran_forme.png) | ![Carré 1 kHz](images/ecran_frequence.png) |
+| **Amplitude sélectionnée** | **Offset sélectionné** |
+| ![Triangle 440 Hz](images/ecran_amplitude.png) | ![Dent de scie 20 Hz](images/ecran_offset.png) |
+
+### Utilisation des boutons
+
+- **A (PARAM)** : sélectionne le paramètre suivant (forme → fréquence → amplitude → offset).
+- **B (-)** / **C (+)** : diminue / augmente le paramètre ; appui long = répétition.
+- Pas de réglage : fréquence 1 Hz (< 100 Hz), 10 Hz (< 1 kHz), 50 Hz (≥ 1 kHz) ; amplitude et offset 0,1 V.
+
+## Diagramme d'état
+
+```mermaid
+stateDiagram-v2
+    [*] --> Forme
+    Forme --> Frequence : A
+    Frequence --> Amplitude : A
+    Amplitude --> Offset : A
+    Offset --> Forme : A
+    Forme --> Forme : B/C (forme -/+)
+    Frequence --> Frequence : B/C (freq -/+)
+    Amplitude --> Amplitude : B/C (ampl -/+)
+    Offset --> Offset : B/C (offset -/+)
+```
+
+## Protocole de communication série
+
+115200 bauds, 8N1, lignes ASCII terminées par `\n` (insensible à la casse).
+
+| Commande | Effet | Réponse |
+|---|---|---|
+| `WAVE=SIN\|SQR\|TRI\|SAW` | Choisit la forme d'onde | `OK` |
+| `FREQ=<1..1500>` | Fréquence en Hz | `OK` |
+| `AMP=<0..3.3>` | Amplitude crête-à-crête en V | `OK` |
+| `OFF=<0..3.3>` | Offset (valeur moyenne) en V | `OK` |
+| `GET` | Lit l'état | `STATE WAVE=SIN FREQ=100 AMP=2.00 OFF=1.65` |
+
+Erreurs : `ERR SYNTAX`, `ERR UNKNOWN`, `ERR VALUE`, `ERR RANGE`, `ERR BUSY` (file pleine), `ERR TOOLONG`.
+
+Le signal est borné à 0–3,3 V : si `offset ± amplitude/2` sort de cette plage, il est écrêté.
+
+## Diagramme des tâches
+
+```mermaid
+flowchart LR
+    B["taskButtons<br/>prio 2"] -- Command --> Q[("File de commandes")]
+    S["taskSerial<br/>prio 2"] -- Command --> Q
+    Q --> C["taskControl<br/>prio 3"]
+    C -- "paramètres (double tampon)" --> ISR["ISR timer 200 kHz<br/>(coeur 1)"]
+    ISR --> DAC["DAC GPIO26"]
+    C -- notification --> D["taskDisplay<br/>prio 1"]
+    B -- notification --> D
+    D --> LCD["Écran LCD"]
+```
+
+| Tâche | Priorité | Rôle |
+|---|---|---|
+| ISR timer (coeur 1) | – | Échantillonne à 200 kHz (accumulateur de phase 32 bits, calcul 16 bits) et écrit le DAC |
+| taskControl | 3 | Applique les commandes, borne les valeurs, met à jour l'ISR |
+| taskButtons / taskSerial | 2 | Entrées utilisateur → file de commandes |
+| taskDisplay | 1 | Dessine l'écran dans un sprite puis l'affiche, sur notification |

@@ -1,0 +1,17 @@
+# Projet GBF – Générateur de fonctions sur M5Stack Core2
+
+Générateur de signaux **sinus / carré / triangle / dent de scie**, de 1 Hz à 1,5 kHz,
+avec amplitude et offset réglables. Sortie sur **GPIO26** (DAC2 de l'ESP32).
+Réglages par les 3 boutons du M5Stack et par le port série.
+
+## Tests
+
+| # | Test | Résultat attendu | Résultat obtenu |
+|---|---|---|---|
+| 1 | `WAVE=SQR` | `OK`, carré visible à l'oscilloscope | Voir W:\INFO5\GBF\Images |
+| 2 | `FREQ=1000` | `OK`, 1 kHz mesuré (± 1 %) | Voir W:\INFO5\GBF\Images |
+| 3 | `FREQ=2000` | `ERR RANGE` | Le M5 ne peut pas monter manuellement à plus de 1500 Hz  |
+| 4 | `AMP=2.0` + `OFF=1.65` | 0,65 V à 2,65 V | Voir W:\INFO5\GBF\Images |
+| 5 | Appui long sur B | décrémentation répétée | Marche trés bien mais peut faire crasher le M5 |
+| 6 | Fréquence mini/maxi (1 Hz, 1500 Hz) | signal stable, pas de dépassement |
+| 7 | Changement de fréquence en cours de signal | pas de saut ni de glitch visible |
