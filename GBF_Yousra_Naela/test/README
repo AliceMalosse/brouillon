@@ -1,0 +1,66 @@
+## 1. Diagramme d'état
+
+```mermaid
+stateDiagram-v2
+    [*] --> Menu_Forme
+    
+    Menu_Forme --> Menu_Frequence : Btn B (Suivant)
+    Menu_Frequence --> Menu_Amplitude : Btn B
+    Menu_Amplitude --> Menu_Offset : Btn B
+    Menu_Offset --> Menu_Forme : Btn B
+    
+    Menu_Forme --> Menu_Forme : Btn A (-) / Btn C (+)
+    Menu_Frequence --> Menu_Frequence : Btn A (-) / Btn C (+)
+    Menu_Amplitude --> Menu_Amplitude : Btn A (-) / Btn C (+)
+    Menu_Offset --> Menu_Offset : Btn A (-) / Btn C (+)
+```
+## 2. Protocole de communication série
+
+Pour contrôler le GBF depuis le PC, on envoie une lettre suivie d'une valeur.
+
+Les commandes :
+- **F** : Fréquence (exemple : F1000 pour 1000 Hz)
+- **S** : Forme du signal (S0 = Sinus, S1 = Carré, S2 = Triangle, S3 = Dent de scie)
+- **A** : Amplitude (exemple : A50)
+- **O** : Offset (exemple : O2)
+
+Si la commande est valide, le M5Stack renvoie une confirmation. Si la lettre n'est pas reconnue, il renvoie une erreur.
+
+```mermaid
+sequenceDiagram
+    PC->>M5Stack: F1000
+    M5Stack->>PC: OK: Freq = 1000 Hz
+
+    PC->>M5Stack: X123
+    M5Stack->>PC: Error !
+```
+
+## 3. Diagramme des tâches (FreeRTOS)
+
+Notre système utilise FreeRTOS avec 3 tâches principales. Les paramètres du GBF sont protégés lors de leur modification.
+
+```mermaid
+flowchart LR
+    PC -->|Interruption| ISR_Serie
+    ISR_Serie -->|File| taskSerie
+    
+    Boutons --> taskIHM
+    
+    taskSerie -.->|Modification| Parametres
+    taskIHM -.->|Modification| Parametres
+    
+    Parametres -.-> taskGBF
+    taskGBF --> Sortie_GPIO26 
+``` 
+
+## 4. Résultats et test
+
+Pour valider le fonctionnement de notre générateur, nous avons configuré un signal test depuis l'interface tactile et observé le résultat physique sur la broche DAC.
+
+**Paramètres configurés sur le M5Stack (Signal Carré, 1000 Hz, Amplitude 50%) :**
+
+![Interface M5Stack](IMG_8627.jpeg)
+
+**Signal électrique généré et observé à l'oscilloscope :**
+
+![Signal Oscilloscope](GBF.PNG)
